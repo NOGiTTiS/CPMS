@@ -483,44 +483,58 @@ export default function StudentPage() {
   };
 
   const handleSubmitWork = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!group || !showSubmitWork) return;
+    e.preventDefault()
+    if (!group || !showSubmitWork) return
 
     if (submissionType === "file" && !selectedFile) {
-      toast.error("กรุณาเลือกไฟล์ที่ต้องการส่ง");
-      return;
-    }
-    if (submissionType === "link" && !submissionLink.trim()) {
-      toast.error("กรุณากรอกลิงก์ผลงาน");
-      return;
+      toast.error("กรุณาเลือกไฟล์ที่ต้องการส่ง")
+      return
     }
 
-    setIsUploadingWork(true);
+    const trimmedLink = submissionLink.trim()
+    if (submissionType === "link") {
+      if (!trimmedLink) {
+        toast.error("กรุณากรอกลิงก์ผลงาน")
+        return
+      }
+      try {
+        const parsedUrl = new URL(trimmedLink)
+        if ((parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") || !parsedUrl.hostname) {
+          toast.error("กรุณากรอกลิงก์ที่ขึ้นต้นด้วย http:// หรือ https:// ให้ถูกต้อง")
+          return
+        }
+      } catch {
+        toast.error("กรุณากรอกลิงก์ที่ขึ้นต้นด้วย http:// หรือ https:// ให้ถูกต้อง")
+        return
+      }
+    }
+
+    setIsUploadingWork(true)
     try {
-      const formData = new FormData();
-      formData.append("group_id", group.id);
-      formData.append("step_id", showSubmitWork.id);
-      formData.append("submission_type", submissionType);
+      const formData = new FormData()
+      formData.append("group_id", group.id)
+      formData.append("step_id", showSubmitWork.id)
+      formData.append("submission_type", submissionType)
 
       if (submissionType === "file" && selectedFile) {
-        formData.append("file", selectedFile);
+        formData.append("file", selectedFile)
       } else {
-        formData.append("file_path", submissionLink.trim());
+        formData.append("link_url", trimmedLink)
       }
 
-      await api.uploadFormData("/submissions", formData);
-      toast.success("ส่งงานสำเร็จเรียบร้อยแล้ว");
-      setShowSubmitWork(null);
-      setSelectedFile(null);
-      setSubmissionLink("");
-      fetchStudentData();
+      await api.uploadFormData("/submissions", formData)
+      toast.success("ส่งงานสำเร็จเรียบร้อยแล้ว")
+      setShowSubmitWork(null)
+      setSelectedFile(null)
+      setSubmissionLink("")
+      fetchStudentData()
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : "ส่งงานไม่สำเร็จ";
-      toast.error(errorMsg);
+      const errorMsg = err instanceof Error ? err.message : "ส่งงานไม่สำเร็จ"
+      toast.error(errorMsg)
     } finally {
-      setIsUploadingWork(false);
+      setIsUploadingWork(false)
     }
-  };
+  }
 
   const handleBookSlot = async (slotId: string) => {
     if (!group) {
@@ -1123,9 +1137,9 @@ export default function StudentPage() {
                                 <button
                                   onClick={() => {
                                     setShowSubmitWork(step)
-                                    setSubmissionType("file")
+                                    setSubmissionType(sub.submission_type === "link" ? "link" : "file")
                                     setSelectedFile(null)
-                                    setSubmissionLink("")
+                                    setSubmissionLink(sub.submission_type === "link" ? (sub.file_path || "") : "")
                                   }}
                                   className="bg-rose-600 hover:bg-rose-700 active:scale-95 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-md shadow-rose-600/20"
                                 >
@@ -1141,9 +1155,9 @@ export default function StudentPage() {
                                 <button
                                   onClick={() => {
                                     setShowSubmitWork(step)
-                                    setSubmissionType("file")
+                                    setSubmissionType(sub.submission_type === "link" ? "link" : "file")
                                     setSelectedFile(null)
-                                    setSubmissionLink("")
+                                    setSubmissionLink(sub.submission_type === "link" ? (sub.file_path || "") : "")
                                   }}
                                   className="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer active:scale-95"
                                 >

@@ -143,3 +143,61 @@ func TestCreateStepValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestParseSubmissionLinkURL(t *testing.T) {
+	validCases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "valid https URL",
+			raw:  "https://drive.google.com/file/d/abc123/view?usp=sharing",
+			want: "https://drive.google.com/file/d/abc123/view?usp=sharing",
+		},
+		{
+			name: "valid http URL",
+			raw:  "http://example.com/project",
+			want: "http://example.com/project",
+		},
+		{
+			name: "uppercase scheme normalized",
+			raw:  "HTTPS://GitHub.com/user/repo",
+			want: "https://GitHub.com/user/repo",
+		},
+		{
+			name: "trims surrounding whitespace",
+			raw:  "  https://example.com/doc  ",
+			want: "https://example.com/doc",
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseSubmissionLinkURL(tc.raw)
+			if err != nil {
+				t.Fatalf("expected no error for %q, got %v", tc.raw, err)
+			}
+			if got != tc.want {
+				t.Fatalf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+
+	invalidCases := []string{
+		"",
+		"   ",
+		"drive.google.com/file",
+		"https://",
+		"javascript:alert(1)",
+		"ftp://example.com/file",
+	}
+
+	for _, raw := range invalidCases {
+		t.Run("rejects "+raw, func(t *testing.T) {
+			if _, err := parseSubmissionLinkURL(raw); err == nil {
+				t.Fatalf("expected error for %q", raw)
+			}
+		})
+	}
+}

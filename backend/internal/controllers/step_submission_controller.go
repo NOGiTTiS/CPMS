@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -445,6 +446,24 @@ func (ssc *StepSubmissionController) CloneSteps(c *fiber.Ctx) error {
 // SUBMISSIONS (Student Upload / Link & Revision)
 // ----------------------------------------------------
 
+func parseSubmissionLinkURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("empty URL")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", err
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+		return "", fmt.Errorf("invalid http/https URL")
+	}
+	// Normalize only the scheme to lowercase while preserving the exact rest of the URL
+	normalized := scheme + trimmed[len(parsed.Scheme):]
+	return normalized, nil
+}
+
 func (ssc *StepSubmissionController) SubmitWork(c *fiber.Ctx) error {
 	userID, ok := c.Locals("userID").(uuid.UUID)
 	if !ok {
@@ -503,10 +522,17 @@ func (ssc *StepSubmissionController) SubmitWork(c *fiber.Ctx) error {
 	var filePath string
 	if submissionType == models.SubmissionTypeLink {
 		link := strings.TrimSpace(c.FormValue("link_url"))
-		if link == "" || (!strings.HasPrefix(link, "http://") && !strings.HasPrefix(link, "https://")) {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "A valid http/https URL is required for link submission"})
+		if link == "" {
+			link = strings.TrimSpace(c.FormValue("file_path"))
 		}
-		filePath = link
+		normalizedLink, err := parseSubmissionLinkURL(link)
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"success": false,
+				"message": "กรุณาระบุลิงก์ผลงานที่ถูกต้อง (ต้องขึ้นต้นด้วย http:// หรือ https://)",
+			})
+		}
+		filePath = normalizedLink
 	} else {
 		// File upload handling
 		file, err := c.FormFile("file")
