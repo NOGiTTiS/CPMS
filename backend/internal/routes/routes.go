@@ -47,6 +47,9 @@ func SetupRoutes(app *fiber.App, db *gorm.DB, cfg *config.Config) {
 	// Protected Auth Routes
 	authGroup.Use(middleware.AuthRequired(cfg))
 	authGroup.Get("/me", authCtrl.GetProfile)
+	authGroup.Put("/profile", authCtrl.UpdateProfile)
+	authGroup.Post("/avatar", authCtrl.UploadAvatar)
+	authGroup.Delete("/avatar", authCtrl.DeleteAvatar)
 	authGroup.Post("/change-password", authCtrl.ChangePassword)
 
 	// ----------------------------------------------------
@@ -94,6 +97,7 @@ func SetupRoutes(app *fiber.App, db *gorm.DB, cfg *config.Config) {
 	stepsGroup.Get("/", stepSubmissionCtrl.ListSteps)
 	stepsGroup.Get("/:id", stepSubmissionCtrl.GetStepByID)
 	stepsGroup.Post("/", middleware.AdminGuard(), stepSubmissionCtrl.CreateStep)
+	stepsGroup.Post("/clone", middleware.AdminGuard(), stepSubmissionCtrl.CloneSteps)
 	stepsGroup.Put("/:id", middleware.AdminGuard(), stepSubmissionCtrl.UpdateStep)
 	stepsGroup.Delete("/:id", middleware.AdminGuard(), stepSubmissionCtrl.DeleteStep)
 	stepsGroup.Post("/upload-asset", middleware.AdminGuard(), stepSubmissionCtrl.UploadStepAsset)

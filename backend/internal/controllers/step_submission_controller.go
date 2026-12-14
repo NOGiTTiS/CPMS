@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tunorth-cpms-backend/internal/config"
+	"tunorth-cpms-backend/internal/database"
 	"tunorth-cpms-backend/internal/models"
 	"tunorth-cpms-backend/internal/services"
 
@@ -32,11 +33,26 @@ func NewStepSubmissionController(db *gorm.DB, cfg *config.Config, tg *services.T
 
 func (ssc *StepSubmissionController) ListSteps(c *fiber.Ctx) error {
 	userRole, _ := c.Locals("userRole").(models.UserRole)
+	academicYear := strings.TrimSpace(c.Query("academic_year"))
 
 	query := ssc.db.Model(&models.ProjectStep{}).Order("step_order ASC")
-	// Students only see active steps unless admin/teacher
+
+	// Students only see active steps of their own academic year
 	if userRole == models.RoleStudent {
 		query = query.Where("is_active = true")
+		if academicYear == "" {
+			userID, _ := c.Locals("userID").(uuid.UUID)
+			var user models.User
+			if err := ssc.db.Select("academic_year").Where("id = ?", userID).First(&user).Error; err == nil && user.AcademicYear != nil && *user.AcademicYear != "" {
+				academicYear = *user.AcademicYear
+			} else {
+				academicYear = database.GetCurrentAcademicYear(ssc.db)
+			}
+		}
+	}
+
+	if academicYear != "" && academicYear != "ALL" {
+		query = query.Where("academic_year = ?", academicYear)
 	}
 
 	var steps []models.ProjectStep
@@ -69,15 +85,63 @@ func (ssc *StepSubmissionController) GetStepByID(c *fiber.Ctx) error {
 	})
 }
 
+func parseStepDeadline(raw *string) (*time.Time, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	s := strings.TrimSpace(*raw)
+	if s == "" {
+		return nil, nil
+	}
+
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return &t, nil
+		}
+	}
+
+	loc, err := time.LoadLocation("Asia/Bangkok")
+	if err != nil {
+		loc = time.FixedZone("Asia/Bangkok", 7*3600)
+	}
+
+	localLayouts := []string{
+		"2006-01-02T15:04",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range localLayouts {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return &t, nil
+		}
+	}
+
+	return nil, fmt.Errorf("invalid deadline format")
+}
+
+func trimOptionalString(raw *string) *string {
+	if raw == nil {
+		return nil
+	}
+	s := strings.TrimSpace(*raw)
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 type CreateStepRequest struct {
-	StepName        string     `json:"step_name"`
-	Description     *string    `json:"description"`
-	StepOrder       int        `json:"step_order"`
-	FileFormPath    *string    `json:"file_form_path"`
-	FileExamplePath *string    `json:"file_example_path"`
-	Deadline        *time.Time `json:"deadline"`
-	IsActive        bool       `json:"is_active"`
-	MaxScore        float64    `json:"max_score"`
+	StepName        string  `json:"step_name"`
+	Description     *string `json:"description"`
+	StepOrder       int     `json:"step_order"`
+	FileFormPath    *string `json:"file_form_path"`
+	FileExamplePath *string `json:"file_example_path"`
+	Deadline        *string `json:"deadline"`
+	IsActive        bool    `json:"is_active"`
+	MaxScore        float64 `json:"max_score"`
+	AcademicYear    string  `json:"academic_year"`
 }
 
 func (ssc *StepSubmissionController) CreateStep(c *fiber.Ctx) error {
@@ -91,9 +155,19 @@ func (ssc *StepSubmissionController) CreateStep(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Step name is required"})
 	}
 
+	deadline, err := parseStepDeadline(req.Deadline)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "รูปแบบวันกำหนดส่ง (deadline) ไม่ถูกต้อง"})
+	}
+
+	academicYear := strings.TrimSpace(req.AcademicYear)
+	if academicYear == "" {
+		academicYear = database.GetCurrentAcademicYear(ssc.db)
+	}
+
 	if req.StepOrder <= 0 {
 		var maxOrder int
-		row := ssc.db.Model(&models.ProjectStep{}).Select("COALESCE(MAX(step_order), 0)").Row()
+		row := ssc.db.Model(&models.ProjectStep{}).Where("academic_year = ?", academicYear).Select("COALESCE(MAX(step_order), 0)").Row()
 		_ = row.Scan(&maxOrder)
 		req.StepOrder = maxOrder + 1
 	}
@@ -106,11 +180,12 @@ func (ssc *StepSubmissionController) CreateStep(c *fiber.Ctx) error {
 		StepName:        req.StepName,
 		Description:     req.Description,
 		StepOrder:       req.StepOrder,
-		FileFormPath:    req.FileFormPath,
-		FileExamplePath: req.FileExamplePath,
-		Deadline:        req.Deadline,
+		FileFormPath:    trimOptionalString(req.FileFormPath),
+		FileExamplePath: trimOptionalString(req.FileExamplePath),
+		Deadline:        deadline,
 		IsActive:        req.IsActive,
 		MaxScore:        req.MaxScore,
+		AcademicYear:    academicYear,
 	}
 
 	if err := ssc.db.Create(&step).Error; err != nil {
@@ -118,7 +193,7 @@ func (ssc *StepSubmissionController) CreateStep(c *fiber.Ctx) error {
 	}
 
 	userID, _ := c.Locals("userID").(uuid.UUID)
-	services.LogActivity(ssc.db, &userID, "ADMIN", "CREATE_STEP", fmt.Sprintf("Created step %d: %s", step.StepOrder, step.StepName), c.IP())
+	services.LogActivity(ssc.db, &userID, "ADMIN", "CREATE_STEP", fmt.Sprintf("Created step %d: %s (%s)", step.StepOrder, step.StepName, step.AcademicYear), c.IP())
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 		"success": true,
@@ -144,11 +219,107 @@ func (ssc *StepSubmissionController) UpdateStep(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid request body"})
 	}
 
-	// Remove immutable fields if any
-	delete(req, "id")
-	delete(req, "created_at")
+	updates := map[string]interface{}{}
 
-	if err := ssc.db.Model(&step).Updates(req).Error; err != nil {
+	if val, ok := req["step_name"]; ok {
+		s, isStr := val.(string)
+		if !isStr {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid step_name"})
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Step name cannot be empty"})
+		}
+		updates["step_name"] = trimmed
+	}
+
+	if val, ok := req["description"]; ok {
+		if val == nil {
+			updates["description"] = nil
+		} else if s, isStr := val.(string); isStr {
+			updates["description"] = s
+		} else {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid description"})
+		}
+	}
+
+	if val, ok := req["step_order"]; ok {
+		n, isNum := val.(float64)
+		if !isNum || n != float64(int(n)) || n < 1 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid step_order"})
+		}
+		updates["step_order"] = int(n)
+	}
+
+	if val, ok := req["max_score"]; ok {
+		n, isNum := val.(float64)
+		if !isNum || n < 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid max_score"})
+		}
+		updates["max_score"] = n
+	}
+
+	if val, ok := req["is_active"]; ok {
+		b, isBool := val.(bool)
+		if !isBool {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid is_active"})
+		}
+		updates["is_active"] = b
+	}
+
+	if val, ok := req["academic_year"]; ok {
+		if s, isStr := val.(string); isStr {
+			trimmed := strings.TrimSpace(s)
+			if trimmed != "" {
+				updates["academic_year"] = trimmed
+			}
+		} else if val != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid academic_year"})
+		}
+	}
+
+	for _, field := range []string{"file_form_path", "file_example_path"} {
+		if val, ok := req[field]; ok {
+			if val == nil {
+				updates[field] = nil
+			} else if s, isStr := val.(string); isStr {
+				trimmed := strings.TrimSpace(s)
+				if trimmed == "" {
+					updates[field] = nil
+				} else {
+					updates[field] = trimmed
+				}
+			} else {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": fmt.Sprintf("Invalid %s", field)})
+			}
+		}
+	}
+
+	if val, ok := req["deadline"]; ok {
+		if val == nil {
+			updates["deadline"] = nil
+		} else if s, isStr := val.(string); isStr {
+			parsed, err := parseStepDeadline(&s)
+			if err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "รูปแบบวันกำหนดส่ง (deadline) ไม่ถูกต้อง"})
+			}
+			if parsed == nil {
+				updates["deadline"] = nil
+			} else {
+				updates["deadline"] = *parsed
+			}
+		} else {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "รูปแบบวันกำหนดส่ง (deadline) ไม่ถูกต้อง"})
+		}
+	}
+
+	if len(updates) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "No valid fields to update"})
+	}
+
+	updates["updated_at"] = time.Now()
+
+	if err := ssc.db.Model(&step).Updates(updates).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "message": "Failed to update step"})
 	}
 
@@ -177,6 +348,16 @@ func (ssc *StepSubmissionController) DeleteStep(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"success": false, "message": "Step not found"})
 	}
 
+	// Safety Guardrail: Prevent deleting step with existing submissions
+	var submissionCount int64
+	ssc.db.Model(&models.Submission{}).Where("step_id = ?", stepID).Count(&submissionCount)
+	if submissionCount > 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"message": fmt.Sprintf("ไม่สามารถลบขั้นตอน '%s' ได้ เนื่องจากมีประวัติการส่งงานของนักเรียนแล้ว %d รายการ เพื่อรักษาความสมบูรณ์ของข้อมูลย้อนหลัง กรุณาปิดการใช้งาน (Inactive) แทนการลบ", step.StepName, submissionCount),
+		})
+	}
+
 	if err := ssc.db.Delete(&step).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "message": "Failed to delete step"})
 	}
@@ -187,6 +368,76 @@ func (ssc *StepSubmissionController) DeleteStep(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "Step deleted successfully",
+	})
+}
+
+type CloneStepsRequest struct {
+	FromYear string `json:"from_year"`
+	ToYear   string `json:"to_year"`
+}
+
+func (ssc *StepSubmissionController) CloneSteps(c *fiber.Ctx) error {
+	var req CloneStepsRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "Invalid request body"})
+	}
+
+	req.FromYear = strings.TrimSpace(req.FromYear)
+	req.ToYear = strings.TrimSpace(req.ToYear)
+	if req.FromYear == "" || req.ToYear == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "กรุณาระบุปีการศึกษาต้นทางและปลายทาง"})
+	}
+	if req.FromYear == req.ToYear {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "ปีการศึกษาต้นทางและปลายทางต้องไม่ซ้ำกัน"})
+	}
+
+	var sourceSteps []models.ProjectStep
+	if err := ssc.db.Where("academic_year = ?", req.FromYear).Order("step_order ASC").Find(&sourceSteps).Error; err != nil || len(sourceSteps) == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"success": false, "message": fmt.Sprintf("ไม่พบขั้นตอนส่งงานของปีการศึกษา %s", req.FromYear)})
+	}
+
+	// Check if to_year already has steps
+	var targetCount int64
+	ssc.db.Model(&models.ProjectStep{}).Where("academic_year = ?", req.ToYear).Count(&targetCount)
+	if targetCount > 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": fmt.Sprintf("ปีการศึกษา %s มีขั้นตอนส่งงานอยู่แล้ว (%d ขั้นตอน) หากต้องการโคลนใหม่ กรุณาลบขั้นตอนของปีปลายทางก่อน", req.ToYear, targetCount)})
+	}
+
+	clonedCount := 0
+	err := ssc.db.Transaction(func(tx *gorm.DB) error {
+		for _, s := range sourceSteps {
+			newStep := models.ProjectStep{
+				StepName:        s.StepName,
+				Description:     s.Description,
+				StepOrder:       s.StepOrder,
+				FileFormPath:    s.FileFormPath,
+				FileExamplePath: s.FileExamplePath,
+				Deadline:        s.Deadline,
+				IsActive:        s.IsActive,
+				MaxScore:        s.MaxScore,
+				AcademicYear:    req.ToYear,
+				CreatedAt:       time.Now(),
+				UpdatedAt:       time.Now(),
+			}
+			if err := tx.Create(&newStep).Error; err != nil {
+				return err
+			}
+			clonedCount++
+		}
+		return nil
+	})
+
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "message": "คัดลอกขั้นตอนส่งงานไม่สำเร็จ"})
+	}
+
+	userID, _ := c.Locals("userID").(uuid.UUID)
+	services.LogActivity(ssc.db, &userID, "ADMIN", "CLONE_STEPS", fmt.Sprintf("Cloned %d steps from %s to %s", clonedCount, req.FromYear, req.ToYear), c.IP())
+
+	return c.JSON(fiber.Map{
+		"success":      true,
+		"message":      fmt.Sprintf("คัดลอกขั้นตอนส่งงานจากปี %s ไปยังปี %s สำเร็จ (%d ขั้นตอน)", req.FromYear, req.ToYear, clonedCount),
+		"cloned_count": clonedCount,
 	})
 }
 
@@ -230,7 +481,7 @@ func (ssc *StepSubmissionController) SubmitWork(c *fiber.Ctx) error {
 	if isSequential && currentStep.StepOrder > 1 {
 		// Find previous step
 		var prevStep models.ProjectStep
-		if err := ssc.db.Where("step_order < ? AND is_active = true", currentStep.StepOrder).
+		if err := ssc.db.Where("academic_year = ? AND step_order < ? AND is_active = true", currentStep.AcademicYear, currentStep.StepOrder).
 			Order("step_order DESC").First(&prevStep).Error; err == nil {
 			// Check if previous step submission is APPROVED
 			var prevSubmission models.Submission
@@ -477,6 +728,8 @@ func (ssc *StepSubmissionController) DownloadFile(c *fiber.Ctx) error {
 		filepath.Join(ssc.cfg.UploadDir, "submissions", cleanNoUploads),
 		filepath.Join(ssc.cfg.UploadDir, "branding", cleanPath),
 		filepath.Join(ssc.cfg.UploadDir, "branding", strings.TrimPrefix(cleanPath, "branding/")),
+		filepath.Join(ssc.cfg.UploadDir, "avatars", cleanPath),
+		filepath.Join(ssc.cfg.UploadDir, "avatars", strings.TrimPrefix(cleanPath, "avatars/")),
 		filepath.Join(ssc.cfg.UploadDir, "templates", cleanPath),
 		filepath.Join(ssc.cfg.UploadDir, "templates", strings.TrimPrefix(cleanPath, "templates/")),
 		filepath.Join(ssc.cfg.UploadDir, "legacy", cleanPath),

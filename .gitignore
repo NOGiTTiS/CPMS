@@ -3,6 +3,7 @@
 # ==========================================
 old_system/
 old_system_booking/
+backend/cmd/inspect_users/
 
 # ==========================================
 # Dependencies

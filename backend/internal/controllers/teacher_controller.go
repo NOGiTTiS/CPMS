@@ -143,7 +143,7 @@ func (tc *TeacherController) GetClassProgressMatrix(c *fiber.Ctx) error {
 
 	// Get all steps
 	var steps []models.ProjectStep
-	if err := tc.db.Where("is_active = true").Order("step_order ASC").Find(&steps).Error; err != nil {
+	if err := tc.db.Where("academic_year = ? AND is_active = true", academicYear).Order("step_order ASC").Find(&steps).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "message": "Failed to load steps"})
 	}
 
@@ -181,7 +181,7 @@ func (tc *TeacherController) ExportGradeSheetCSV(c *fiber.Ctx) error {
 	}
 
 	var steps []models.ProjectStep
-	tc.db.Where("is_active = true").Order("step_order ASC").Find(&steps)
+	tc.db.Where("academic_year = ? AND is_active = true", academicYear).Order("step_order ASC").Find(&steps)
 
 	groupQuery := tc.db.Model(&models.ProjectGroup{}).
 		Preload("Advisor").

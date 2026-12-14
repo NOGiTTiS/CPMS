@@ -1,4 +1,4 @@
-"use client";
+"use client"
 
 import { useState, useEffect } from "react"
 import Link from "next/link"
@@ -11,10 +11,12 @@ import {
   X, 
   ShieldAlert, 
   GraduationCap, 
-  BookOpenCheck 
+  BookOpenCheck,
+  User as UserIcon
 } from "lucide-react"
 import { api } from "@/lib/api"
 import { toast } from "sonner"
+import { ProfileModal } from "@/components/profile-modal"
 
 interface NavbarProps {
   onToggleSidebar?: () => void
@@ -22,7 +24,8 @@ interface NavbarProps {
 }
 
 export function Navbar({ onToggleSidebar, isSidebarOpen }: NavbarProps) {
-  const { user, logout } = useAuthStore()
+  const { user, logout, refreshProfile } = useAuthStore()
+  const [showProfileModal, setShowProfileModal] = useState(false)
   const [showPasswordModal, setShowPasswordModal] = useState(false)
   const [oldPassword, setOldPassword] = useState("")
   const [newPassword, setNewPassword] = useState("")
@@ -53,11 +56,17 @@ export function Navbar({ onToggleSidebar, isSidebarOpen }: NavbarProps) {
       loadBranding()
     }
 
+    const handleProfileUpdated = () => {
+      refreshProfile().catch(() => {})
+    }
+
     window.addEventListener("branding-updated", handleBrandingUpdated)
+    window.addEventListener("profile-updated", handleProfileUpdated)
     return () => {
       window.removeEventListener("branding-updated", handleBrandingUpdated)
+      window.removeEventListener("profile-updated", handleProfileUpdated)
     }
-  }, [])
+  }, [refreshProfile])
 
   const getRoleBadge = (role?: string) => {
     switch (role) {
@@ -159,17 +168,40 @@ export function Navbar({ onToggleSidebar, isSidebarOpen }: NavbarProps) {
 
             {user && (
               <div className="flex items-center gap-2 sm:gap-3 border-l border-slate-200 dark:border-slate-800 pl-2 sm:pl-4">
-                <div className="hidden md:flex flex-col items-end">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      {user.full_name}
-                    </span>
-                    {getRoleBadge(user.role)}
+                {/* Profile Card Trigger Button */}
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(true)}
+                  className="flex items-center gap-2.5 p-1 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all text-left cursor-pointer group"
+                  title="ดูและแก้ไขโปรไฟล์ส่วนตัว"
+                >
+                  {/* Avatar */}
+                  <div className="w-9 h-9 rounded-xl overflow-hidden bg-gradient-to-br from-brand-100 to-brand-200 dark:from-brand-950 dark:to-slate-900 border border-brand-200 dark:border-brand-800 flex items-center justify-center text-xs font-bold text-brand-600 dark:text-brand-300 shrink-0 group-hover:ring-2 group-hover:ring-brand-500/30 transition-all shadow-xs">
+                    {user.avatar_path ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={api.getFileUrl(user.avatar_path)}
+                        alt={user.full_name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      user.full_name ? user.full_name.charAt(0) : <UserIcon className="w-4 h-4" />
+                    )}
                   </div>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-en">
-                    {user.student_id ? `ID: ${user.student_id}` : user.email}
-                  </span>
-                </div>
+
+                  {/* Name & Role Text */}
+                  <div className="hidden md:flex flex-col items-start">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
+                        {user.full_name}
+                      </span>
+                      {getRoleBadge(user.role)}
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-en">
+                      {user.student_id ? `ID: ${user.student_id}` : user.email}
+                    </span>
+                  </div>
+                </button>
 
                 <div className="flex items-center gap-1">
                   <button
@@ -195,7 +227,16 @@ export function Navbar({ onToggleSidebar, isSidebarOpen }: NavbarProps) {
         </div>
       </header>
 
-      {/* Change Password Modal */}
+      {/* User Profile Modal */}
+      {showProfileModal && user && (
+        <ProfileModal
+          key={`${user.id}_${user.avatar_path || ""}`}
+          isOpen={showProfileModal}
+          onClose={() => setShowProfileModal(false)}
+        />
+      )}
+
+      {/* Quick Change Password Modal */}
       {showPasswordModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 animate-in fade-in zoom-in-95">
@@ -281,5 +322,5 @@ export function Navbar({ onToggleSidebar, isSidebarOpen }: NavbarProps) {
         </div>
       )}
     </>
-  );
+  )
 }

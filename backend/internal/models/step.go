@@ -16,6 +16,7 @@ type ProjectStep struct {
 	Deadline        *time.Time `gorm:"type:timestamptz" json:"deadline,omitempty"`
 	IsActive        bool       `gorm:"type:boolean;not null;default:true" json:"is_active"`
 	MaxScore        float64    `gorm:"type:numeric(5,2);not null;default:10.00" json:"max_score"`
+	AcademicYear    string     `gorm:"type:varchar(10);not null;default:'2568';index" json:"academic_year"`
 	CreatedAt       time.Time  `gorm:"type:timestamptz;default:CURRENT_TIMESTAMP" json:"created_at"`
 	UpdatedAt       time.Time  `gorm:"type:timestamptz;default:CURRENT_TIMESTAMP" json:"updated_at"`
 

@@ -93,7 +93,11 @@ func (ec *ExportController) loadScoreData(academicYear, roomFilter string) (
 	err error,
 ) {
 	// 1. Fetch active steps
-	if err = ec.db.Where("is_active = true").Order("step_order ASC").Find(&steps).Error; err != nil {
+	stepQuery := ec.db.Where("is_active = true")
+	if academicYear != "" {
+		stepQuery = stepQuery.Where("academic_year = ?", academicYear)
+	}
+	if err = stepQuery.Order("step_order ASC").Find(&steps).Error; err != nil {
 		return
 	}
 

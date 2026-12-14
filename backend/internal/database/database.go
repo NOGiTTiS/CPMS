@@ -167,6 +167,9 @@ func AutoMigrate(db *gorm.DB) error {
 	// Backfill existing students with academic_year = 2568 if null
 	db.Model(&models.User{}).Where("role = ? AND (academic_year IS NULL OR academic_year = '')", models.RoleStudent).Update("academic_year", "2568")
 
+	// Backfill existing project steps with academic_year = 2568 if null
+	db.Model(&models.ProjectStep{}).Where("academic_year IS NULL OR academic_year = ''").Update("academic_year", "2568")
+
 	// Seed Default Users
 	seedUsers(db)
 

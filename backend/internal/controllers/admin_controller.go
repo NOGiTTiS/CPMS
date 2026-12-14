@@ -40,13 +40,13 @@ func (ac *AdminController) ListUsers(c *fiber.Ctx) error {
 	academicYear := c.Query("academic_year")
 	search := strings.TrimSpace(c.Query("search"))
 	page, _ := strconv.Atoi(c.Query("page", "1"))
-	limit, _ := strconv.Atoi(c.Query("limit", "1000"))
+	limit, _ := strconv.Atoi(c.Query("limit", "10000"))
 
 	if page < 1 {
 		page = 1
 	}
-	if limit < 1 || limit > 5000 {
-		limit = 1000
+	if limit < 1 || limit > 10000 {
+		limit = 10000
 	}
 	offset := (page - 1) * limit
 
@@ -70,7 +70,7 @@ func (ac *AdminController) ListUsers(c *fiber.Ctx) error {
 	query.Count(&total)
 
 	var users []models.User
-	if err := query.Order("role ASC, room ASC, student_id ASC, full_name ASC").
+	if err := query.Order("CASE role WHEN 'ADMIN' THEN 1 WHEN 'TEACHER' THEN 2 ELSE 3 END ASC, room ASC, student_id ASC, full_name ASC").
 		Offset(offset).Limit(limit).Find(&users).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "message": "Failed to fetch users"})
 	}
@@ -206,6 +206,31 @@ func (ac *AdminController) DeleteUser(c *fiber.Ctx) error {
 	var user models.User
 	if err := ac.db.Where("id = ?", targetID).First(&user).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"success": false, "message": "User not found"})
+	}
+
+	// Safety Guardrail: Check teacher historical references
+	if user.Role == models.RoleTeacher {
+		var advisorCount int64
+		ac.db.Model(&models.ProjectGroup{}).Where("advisor_id = ?", targetID).Count(&advisorCount)
+
+		var scoreCount int64
+		ac.db.Model(&models.PresentationScore{}).Where("scorer_id = ?", targetID).Count(&scoreCount)
+
+		if advisorCount > 0 || scoreCount > 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"success": false,
+				"message": fmt.Sprintf("ไม่สามารถลบบัญชีครู %s ได้ เนื่องจากมีประวัติเป็นที่ปรึกษาโครงงาน (%d กลุ่ม) หรือมีประวัติประเมินคะแนน Defense (%d รายการ) เพื่อรักษาความถูกต้องของข้อมูลย้อนหลัง กรุณาปิดสถานะการใช้งาน (ระงับบัญชี) แทนการลบ", user.FullName, advisorCount, scoreCount),
+			})
+		}
+	} else if user.Role == models.RoleStudent {
+		var groupCount int64
+		ac.db.Model(&models.GroupMember{}).Where("user_id = ?", targetID).Count(&groupCount)
+		if groupCount > 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"success": false,
+				"message": fmt.Sprintf("ไม่สามารถลบบัญชีนักเรียน %s ได้ เนื่องจากมีกลุ่มโครงงานแล้ว แนะนำให้ปิดสถานะการใช้งาน (Inactive) แทนการลบ", user.FullName),
+			})
+		}
 	}
 
 	if err := ac.db.Delete(&user).Error; err != nil {

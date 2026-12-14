@@ -23,6 +23,9 @@ type User struct {
 	FullName     string    `gorm:"type:varchar(150);not null" json:"full_name"`
 	Role         UserRole  `gorm:"type:varchar(50);not null" json:"role"`
 	AcademicYear *string   `gorm:"type:varchar(10);index" json:"academic_year,omitempty"`
+	AvatarPath   *string   `gorm:"type:varchar(255)" json:"avatar_path,omitempty"`
+	PhoneNumber  *string   `gorm:"type:varchar(30)" json:"phone_number,omitempty"`
+	LineID       *string   `gorm:"type:varchar(50)" json:"line_id,omitempty"`
 	IsActive     bool      `gorm:"type:boolean;not null;default:true" json:"is_active"`
 	CreatedAt    time.Time `gorm:"type:timestamptz;default:CURRENT_TIMESTAMP" json:"created_at"`
 	UpdatedAt    time.Time `gorm:"type:timestamptz;default:CURRENT_TIMESTAMP" json:"updated_at"`

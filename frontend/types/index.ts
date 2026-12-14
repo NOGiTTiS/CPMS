@@ -1,4 +1,4 @@
-export type Role = "ADMIN" | "TEACHER" | "STUDENT";
+export type Role = "ADMIN" | "TEACHER" | "STUDENT"
 
 export interface User {
   id: string
@@ -8,6 +8,9 @@ export interface User {
   role: Role
   room?: string | null
   academic_year?: string | null
+  avatar_path?: string | null
+  phone_number?: string | null
+  line_id?: string | null
   is_active: boolean
   created_at?: string
   updated_at?: string
@@ -49,6 +52,7 @@ export interface ProjectStep {
   deadline?: string | null
   is_active: boolean
   max_score: number
+  academic_year?: string
   created_at?: string
   updated_at?: string
 }
@@ -149,29 +153,29 @@ export interface AcademicYear {
 }
 
 export interface ActivityLog {
-  id: string;
-  user_id?: string | null;
-  user_role: string;
-  action: string;
-  description: string;
-  ip_address: string;
-  created_at: string;
-  user?: User;
+  id: string
+  user_id?: string | null
+  user_role: string
+  action: string
+  description: string
+  ip_address: string
+  created_at: string
+  user?: User
 }
 
 export interface LoginResponse {
-  message?: string;
-  success?: boolean;
-  user?: User;
-  token?: string;
-  access_token?: string;
-  refresh_token?: string;
+  message?: string
+  success?: boolean
+  user?: User
+  token?: string
+  access_token?: string
+  refresh_token?: string
   data?: {
-    access_token?: string;
-    token?: string;
-    refresh_token?: string;
-    user: User;
-  };
+    access_token?: string
+    token?: string
+    refresh_token?: string
+    user: User
+  }
 }
 
 export interface MatrixStepCell {
@@ -183,18 +187,18 @@ export interface MatrixStepCell {
 }
 
 export interface MatrixRow {
-  group_id: string;
-  project_name_th: string;
-  project_name_en: string;
-  room: string;
-  advisor_name?: string;
+  group_id: string
+  project_name_th: string
+  project_name_en: string
+  room: string
+  advisor_name?: string
   members: {
-    id: string;
-    student_id?: string;
-    full_name: string;
-    room?: string;
-    is_leader: boolean;
-  }[];
-  steps: Record<string, MatrixStepCell>;
-  total_score: number;
+    id: string
+    student_id?: string
+    full_name: string
+    room?: string
+    is_leader: boolean
+  }[]
+  steps: Record<string, MatrixStepCell>
+  total_score: number
 }

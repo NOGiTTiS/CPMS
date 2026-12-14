@@ -211,13 +211,19 @@ export default function AdminPage() {
   const [isSubmittingEditYear, setIsSubmittingEditYear] = useState(false);
 
   // Step Form State
-  const [stepName, setStepName] = useState("");
-  const [stepDesc, setStepDesc] = useState("");
-  const [stepOrder, setStepOrder] = useState<number>(1);
-  const [stepDeadline, setStepDeadline] = useState("");
-  const [stepMaxScore, setStepMaxScore] = useState<number>(10);
-  const [stepFormPath, setStepFormPath] = useState("");
-  const [stepExamplePath, setStepExamplePath] = useState("");
+  const [stepName, setStepName] = useState("")
+  const [stepDesc, setStepDesc] = useState("")
+  const [stepOrder, setStepOrder] = useState<number>(1)
+  const [stepDeadline, setStepDeadline] = useState("")
+  const [stepMaxScore, setStepMaxScore] = useState<number>(10)
+  const [stepFormPath, setStepFormPath] = useState("")
+  const [stepExamplePath, setStepExamplePath] = useState("")
+  const [stepIsActive, setStepIsActive] = useState<boolean>(true)
+  const [stepAcademicYear, setStepAcademicYear] = useState<string>("")
+  const [showCloneStepModal, setShowCloneStepModal] = useState(false)
+  const [cloneStepFromYear, setCloneStepFromYear] = useState("")
+  const [cloneStepToYear, setCloneStepToYear] = useState("")
+  const [isCloningSteps, setIsCloningSteps] = useState(false)
 
   // Slot Form State
   const [slotStartTime, setSlotStartTime] = useState("")
@@ -260,13 +266,21 @@ export default function AdminPage() {
 
   const fetchAllAdminData = useCallback(async () => {
     try {
-      setIsLoading(true);
-      // Users
-      const usersRes = await api.get<{ data?: User[]; users?: User[] }>("/admin/users?limit=1000");
-      const usersList = usersRes?.data || usersRes?.users || [];
+      setIsLoading(true)
+      // Users & Teachers
+      const [usersRes, teachersRes] = await Promise.all([
+        api.get<{ data?: User[]; users?: User[] }>("/admin/users?limit=10000"),
+        api.get<{ data?: User[] }>("/admin/users?role=TEACHER&limit=1000")
+      ])
+      const usersList = usersRes?.data || usersRes?.users || []
+      const teachersList = teachersRes?.data || []
       if (Array.isArray(usersList)) {
-        setUsers(usersList);
-        setTeachers(usersList.filter((u) => u.role === "TEACHER"));
+        setUsers(usersList)
+      }
+      if (Array.isArray(teachersList) && teachersList.length > 0) {
+        setTeachers(teachersList)
+      } else if (Array.isArray(usersList)) {
+        setTeachers(usersList.filter((u) => u.role === "TEACHER"))
       }
 
       // Groups
@@ -288,13 +302,14 @@ export default function AdminPage() {
         setGroupAcademicYear((prev) => (prev === "2568" ? currYear : prev))
         setUserAcademicYear((prev) => (!prev ? currYear : prev))
         setImportAcademicYear((prev) => (!prev ? currYear : prev))
+        setStepAcademicYear((prev) => prev || currYear)
       }
 
       // Steps
-      const stepsRes = await api.get<{ data?: ProjectStep[]; steps?: ProjectStep[] }>("/steps");
-      const stepsList = stepsRes?.data || stepsRes?.steps || [];
+      const stepsRes = await api.get<{ data?: ProjectStep[]; steps?: ProjectStep[] }>("/steps?academic_year=ALL")
+      const stepsList = stepsRes?.data || stepsRes?.steps || []
       if (Array.isArray(stepsList)) {
-        setSteps(stepsList);
+        setSteps(stepsList)
       }
 
       // Slots
@@ -450,8 +465,10 @@ export default function AdminPage() {
   }
 
   // 2. Delete User
-  const handleDeleteUser = async (userId: string) => {
-    if (!confirm("คุณต้องการลบบัญชีผู้ใช้นี้ใช่หรือไม่?")) return
+  const handleDeleteUser = async (userId: string, userName?: string, role?: string) => {
+    const roleLabel = role === "TEACHER" ? "คุณครู" : role === "STUDENT" ? "นักเรียน" : "ผู้ใช้"
+    const namePart = userName ? ` "${userName}"` : ""
+    if (!confirm(`คุณต้องการลบบัญชี${roleLabel}${namePart} ใช่หรือไม่?\n\nคำเตือน: หากมีประวัติการตรวจงาน/เป็นที่ปรึกษา/มีกลุ่มโครงงาน ระบบจะปฏิเสธการลบ เพื่อป้องกันข้อมูลย้อนหลังสูญหาย (แนะนำให้แก้ไขสถานะเป็น "ระงับการใช้งาน" แทน)`)) return
     try {
       await api.delete(`/admin/users/${userId}`)
       toast.success("ลบผู้ใช้สำเร็จ")
@@ -957,36 +974,103 @@ export default function AdminPage() {
     }
   }
 
+  const formatDateTimeLocalInput = (iso?: string | null): string => {
+    if (!iso) return ""
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ""
+    const yyyy = d.getFullYear()
+    const mm = String(d.getMonth() + 1).padStart(2, "0")
+    const dd = String(d.getDate()).padStart(2, "0")
+    const hh = String(d.getHours()).padStart(2, "0")
+    const min = String(d.getMinutes()).padStart(2, "0")
+    return `${yyyy}-${mm}-${dd}T${hh}:${min}`
+  }
+
   // 6. Save Step (Create or Update)
   const handleSaveStep = async (e: React.FormEvent) => {
-    e.preventDefault();
+    e.preventDefault()
     try {
-      const body = {
-        step_name: stepName,
-        description: stepDesc,
-        step_order: Number(stepOrder),
-        deadline: stepDeadline || undefined,
-        max_score: Number(stepMaxScore),
-        file_form_path: stepFormPath || undefined,
-        file_example_path: stepExamplePath || undefined,
-        is_active: true,
-      };
-
-      if (showStepModal === "CREATE") {
-        await api.post("/steps", body);
-        toast.success("สร้างขั้นตอนส่งงานสำเร็จ");
-      } else if (showStepModal && typeof showStepModal === "object") {
-        await api.put(`/steps/${showStepModal.id}`, body);
-        toast.success("อัปเดตขั้นตอนส่งงานสำเร็จ");
+      const targetYear = (showStepModal && typeof showStepModal === "object" && showStepModal.academic_year) || stepAcademicYear || activeCurrentYear || "2568"
+      let isoDeadline: string | null = null
+      if (stepDeadline.trim()) {
+        const parsed = new Date(stepDeadline)
+        if (Number.isNaN(parsed.getTime())) {
+          toast.error("รูปแบบวันกำหนดส่งไม่ถูกต้อง")
+          return
+        }
+        isoDeadline = parsed.toISOString()
       }
 
-      setShowStepModal(null);
-      fetchAllAdminData();
+      const body = {
+        step_name: stepName.trim(),
+        description: stepDesc,
+        step_order: Math.max(1, Math.trunc(Number(stepOrder) || 1)),
+        deadline: isoDeadline,
+        max_score: Number(stepMaxScore),
+        file_form_path: stepFormPath.trim() || null,
+        file_example_path: stepExamplePath.trim() || null,
+        is_active: stepIsActive,
+        academic_year: targetYear,
+      }
+
+      if (showStepModal === "CREATE") {
+        await api.post("/steps", body)
+        toast.success("สร้างขั้นตอนส่งงานสำเร็จ")
+      } else if (showStepModal && typeof showStepModal === "object") {
+        await api.put(`/steps/${showStepModal.id}`, body)
+        toast.success("อัปเดตขั้นตอนส่งงานสำเร็จ")
+      }
+
+      setShowStepModal(null)
+      fetchAllAdminData()
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : "บันทึกขั้นตอนไม่สำเร็จ";
-      toast.error(errorMsg);
+      const errorMsg = err instanceof Error ? err.message : "บันทึกขั้นตอนไม่สำเร็จ"
+      toast.error(errorMsg)
     }
-  };
+  }
+
+  // 6.1 Toggle Step Active Status
+  const handleToggleStepActive = async (st: ProjectStep) => {
+    try {
+      const nextStatus = !st.is_active
+      await api.put(`/steps/${st.id}`, { is_active: nextStatus })
+      toast.success(nextStatus ? `เปิดใช้งานขั้นตอน "${st.step_name}" แล้ว` : `ปิดใช้งานขั้นตอน "${st.step_name}" (ซ่อนจากนักเรียนแล้ว)`)
+      fetchAllAdminData()
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : "เปลี่ยนสถานะขั้นตอนไม่สำเร็จ"
+      toast.error(errorMsg)
+    }
+  }
+
+  // 6.2 Clone Steps to Another Academic Year
+  const handleCloneSteps = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!cloneStepFromYear || !cloneStepToYear) {
+      toast.error("กรุณาระบุปีการศึกษาต้นทางและปลายทาง")
+      return
+    }
+    if (cloneStepFromYear === cloneStepToYear) {
+      toast.error("ปีการศึกษาต้นทางและปลายทางต้องไม่ซ้ำกัน")
+      return
+    }
+
+    try {
+      setIsCloningSteps(true)
+      const res = await api.post<{ success: boolean; message: string; cloned_count: number }>("/steps/clone", {
+        from_year: cloneStepFromYear,
+        to_year: cloneStepToYear,
+      })
+      toast.success(res.message || "คัดลอกขั้นตอนสำเร็จ")
+      setShowCloneStepModal(false)
+      setStepAcademicYear(cloneStepToYear)
+      fetchAllAdminData()
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : "คัดลอกขั้นตอนไม่สำเร็จ"
+      toast.error(errorMsg)
+    } finally {
+      setIsCloningSteps(false)
+    }
+  }
 
   // Period constants & Timetable helpers
   const PERIODS = [
@@ -1834,7 +1918,7 @@ export default function AdminPage() {
                                   <KeyRound className="w-4 h-4" />
                                 </button>
                                 <button
-                                  onClick={() => handleDeleteUser(u.id)}
+                                  onClick={() => handleDeleteUser(u.id, u.full_name, u.role)}
                                   className="text-rose-500 hover:text-rose-700 p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
                                   title="ลบผู้ใช้"
                                 >
@@ -2791,97 +2875,214 @@ export default function AdminPage() {
             )}
 
             {/* ==================== TAB 4: STEPS ==================== */}
-            {activeTab === "steps" && (
-              <div className="space-y-4 animate-in fade-in duration-200">
-                <div className="flex justify-between items-center">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                      <Layers className="w-4 h-4 text-brand-500" />
-                      กำหนดขั้นตอนการส่งงาน (Project Steps Configuration)
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      กำหนดลำดับ, กำหนดวันส่ง (Deadline), คะแนนเต็ม และไฟล์แบบฟอร์ม
-                    </p>
-                  </div>
+            {activeTab === "steps" && (() => {
+              const currentStepYear = stepAcademicYear || activeCurrentYear || "2568"
+              const filteredSteps = steps
+                .filter((st) => (st.academic_year || "2568") === currentStepYear)
+                .sort((a, b) => a.step_order - b.step_order)
 
-                  <button
-                    onClick={() => {
-                      setShowStepModal("CREATE");
-                      setStepName("");
-                      setStepDesc("");
-                      setStepOrder(steps.length + 1);
-                      setStepDeadline("");
-                      setStepMaxScore(10);
-                      setStepFormPath("");
-                      setStepExamplePath("");
-                    }}
-                    className="bg-brand-500 hover:bg-brand-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" /> เพิ่มขั้นตอนใหม่
-                  </button>
-                </div>
+              return (
+                <div className="space-y-6 animate-in fade-in duration-200">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 shadow-sm">
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Layers className="w-5 h-5 text-brand-500" />
+                        กำหนดขั้นตอนการส่งงาน (Project Steps Configuration)
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        กำหนดลำดับ, วันส่ง (Deadline), คะแนนเต็ม และไฟล์แบบฟอร์มเอกสารแยกตามปีการศึกษา
+                      </p>
+                    </div>
 
-                <div className="grid grid-cols-1 gap-4">
-                  {steps.map((st) => (
-                    <div
-                      key={st.id}
-                      className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
-                    >
-                      <div className="flex items-start sm:items-center gap-3">
-                        <span className="w-8 h-8 rounded-xl bg-brand-500 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                          {st.step_order}
-                        </span>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-bold text-slate-900 dark:text-white text-sm">
-                              {st.step_name}
-                            </h4>
-                            <span className="text-xs font-bold text-brand-600 bg-brand-50 dark:bg-brand-950 px-2 py-0.5 rounded-md">
-                              คะแนนเต็ม: {st.max_score}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            {st.description}
-                          </p>
-                        </div>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      {/* Year Selector */}
+                      <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-800">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">ปีการศึกษา:</span>
+                        <select
+                          value={currentStepYear}
+                          onChange={(e) => setStepAcademicYear(e.target.value)}
+                          className="bg-transparent text-xs font-bold text-brand-600 dark:text-brand-400 outline-none cursor-pointer"
+                        >
+                          {academicYears.map((y) => (
+                            <option key={y.id} value={y.year}>
+                              {y.year} {y.is_current ? "(ปัจจุบัน)" : ""}
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      {/* Clone Button */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCloneStepToYear(currentStepYear)
+                          const otherYear = academicYears.find((y) => y.year !== currentStepYear)?.year || "2568"
+                          setCloneStepFromYear(otherYear)
+                          setShowCloneStepModal(true)
+                        }}
+                        className="px-3.5 py-2 bg-brand-50 hover:bg-brand-100 dark:bg-brand-950/60 dark:hover:bg-brand-900/60 text-brand-600 dark:text-brand-300 border border-brand-200 dark:border-brand-800 rounded-2xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>คัดลอกขั้นตอนจากปีอื่น</span>
+                      </button>
+
+                      {/* Create Step Button */}
+                      <button
+                        onClick={() => {
+                          setShowStepModal("CREATE")
+                          setStepName("")
+                          setStepDesc("")
+                          setStepOrder(filteredSteps.length + 1)
+                          setStepDeadline("")
+                          setStepMaxScore(10)
+                          setStepFormPath("")
+                          setStepExamplePath("")
+                          setStepIsActive(true)
+                        }}
+                        className="bg-brand-500 hover:bg-brand-600 text-white px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" /> เพิ่มขั้นตอนใหม่
+                      </button>
+                    </div>
+                  </div>
+
+                  {filteredSteps.length === 0 ? (
+                    <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl p-10 text-center space-y-4 shadow-sm">
+                      <div className="w-12 h-12 rounded-2xl bg-brand-50 dark:bg-brand-950/60 text-brand-500 flex items-center justify-center mx-auto">
+                        <CalendarRange className="w-6 h-6" />
+                      </div>
+                      <div className="space-y-1 max-w-md mx-auto">
+                        <h4 className="font-bold text-slate-900 dark:text-white text-sm">
+                          ยังไม่มีขั้นตอนการส่งงานสำหรับปีการศึกษา {currentStepYear}
+                        </h4>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          ท่านสามารถคัดลอกขั้นตอนทั้งหมดจากปีการศึกษาก่อนหน้า หรือเพิ่มขั้นตอนใหม่สำหรับปีนี้ได้ทันที
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-center gap-3 pt-2">
                         <button
+                          type="button"
                           onClick={() => {
-                            setShowStepModal(st);
-                            setStepName(st.step_name);
-                            setStepDesc(st.description);
-                            setStepOrder(st.step_order);
-                            setStepDeadline(st.deadline ? st.deadline.slice(0, 16) : "");
-                            setStepMaxScore(st.max_score);
-                            setStepFormPath(st.file_form_path || "");
-                            setStepExamplePath(st.file_example_path || "");
+                            setCloneStepToYear(currentStepYear)
+                            const otherYear = academicYears.find((y) => y.year !== currentStepYear)?.year || "2568"
+                            setCloneStepFromYear(otherYear)
+                            setShowCloneStepModal(true)
                           }}
-                          className="p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                          title="แก้ไขขั้นตอน"
+                          className="px-4 py-2 bg-brand-50 hover:bg-brand-100 dark:bg-brand-950/60 text-brand-600 dark:text-brand-300 border border-brand-200 dark:border-brand-800 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Edit className="w-4 h-4" />
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>คัดลอกขั้นตอนจากปีอื่น</span>
                         </button>
                         <button
-                          onClick={async () => {
-                            if (confirm("คุณต้องการลบขั้นตอนนี้ใช่หรือไม่?")) {
-                              await api.delete(`/steps/${st.id}`);
-                              toast.success("ลบขั้นตอนสำเร็จ");
-                              fetchAllAdminData();
-                            }
+                          type="button"
+                          onClick={() => {
+                            setShowStepModal("CREATE")
+                            setStepName("")
+                            setStepDesc("")
+                            setStepOrder(1)
+                            setStepDeadline("")
+                            setStepMaxScore(10)
+                            setStepFormPath("")
+                            setStepExamplePath("")
+                            setStepIsActive(true)
                           }}
-                          className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950 rounded-xl transition-colors cursor-pointer"
-                          title="ลบขั้นตอน"
+                          className="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ กำหนดขั้นตอนแรก</span>
                         </button>
                       </div>
                     </div>
-                  ))}
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4">
+                      {filteredSteps.map((st) => (
+                        <div
+                          key={st.id}
+                          className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
+                        >
+                          <div className="flex items-start sm:items-center gap-3">
+                            <span className="w-8 h-8 rounded-xl bg-brand-500 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                              {st.step_order}
+                            </span>
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="font-bold text-slate-900 dark:text-white text-sm">
+                                  {st.step_name}
+                                </h4>
+                                <span className="text-xs font-bold text-brand-600 bg-brand-50 dark:bg-brand-950 px-2 py-0.5 rounded-md">
+                                  คะแนนเต็ม: {st.max_score}
+                                </span>
+                                {st.is_active ? (
+                                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400 px-2 py-0.5 rounded-md border border-emerald-200/80 dark:border-emerald-800">
+                                    เปิดใช้งาน (Active)
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-bold text-slate-500 bg-slate-100 dark:bg-slate-800 dark:text-slate-400 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                                    ปิดใช้งาน (ซ่อนจากนักเรียน)
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                {st.description}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => handleToggleStepActive(st)}
+                              className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                                st.is_active
+                                  ? "text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                  : "text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              }`}
+                              title={st.is_active ? "คลิกเพื่อปิดใช้งาน (ซ่อนจากนักเรียน)" : "คลิกเพื่อเปิดใช้งาน"}
+                            >
+                              {st.is_active ? <CheckCircle2 className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                            </button>
+                            <button
+                              onClick={() => {
+                                setShowStepModal(st)
+                                setStepName(st.step_name)
+                                setStepDesc(st.description || "")
+                                setStepOrder(st.step_order)
+                                setStepDeadline(formatDateTimeLocalInput(st.deadline))
+                                setStepMaxScore(st.max_score)
+                                setStepFormPath(st.file_form_path || "")
+                                setStepExamplePath(st.file_example_path || "")
+                                setStepIsActive(st.is_active ?? true)
+                              }}
+                              className="p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                              title="แก้ไขขั้นตอน"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={async () => {
+                                if (confirm(`คุณต้องการลบขั้นตอน "${st.step_name}" ใช่หรือไม่?\n\nคำเตือน: หากมีประวัติการส่งงานของนักเรียนแล้ว ระบบจะไม่อนุญาตให้ลบ เพื่อป้องกันข้อมูลย้อนหลังสูญหาย (แนะนำให้คลิกปุ่ม "ปิดใช้งาน" แทน)`)) {
+                                  try {
+                                    await api.delete(`/steps/${st.id}`)
+                                    toast.success("ลบขั้นตอนสำเร็จ")
+                                    fetchAllAdminData()
+                                  } catch (err: unknown) {
+                                    const errorMsg = err instanceof Error ? err.message : "ลบขั้นตอนไม่สำเร็จ"
+                                    toast.error(errorMsg)
+                                  }
+                                }
+                              }}
+                              className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950 rounded-xl transition-colors cursor-pointer"
+                              title="ลบขั้นตอน"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              )
+            })()}
 
             {/* ==================== TAB 5: DEFENSE & RUBRIC ==================== */}
             {activeTab === "defense" && (
@@ -4802,6 +5003,8 @@ export default function AdminPage() {
                     <label className="text-xs font-semibold">ลำดับ</label>
                     <input
                       type="number"
+                      min={1}
+                      step={1}
                       required
                       value={stepOrder}
                       onChange={(e) => setStepOrder(Number(e.target.value))}
@@ -4812,6 +5015,8 @@ export default function AdminPage() {
                     <label className="text-xs font-semibold">คะแนนเต็ม</label>
                     <input
                       type="number"
+                      min={0}
+                      step="any"
                       required
                       value={stepMaxScore}
                       onChange={(e) => setStepMaxScore(Number(e.target.value))}
@@ -4851,6 +5056,24 @@ export default function AdminPage() {
                   />
                 </div>
 
+                <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div>
+                    <label htmlFor="stepIsActive" className="text-xs font-bold text-slate-900 dark:text-white cursor-pointer block">
+                      สถานะเปิดใช้งาน (Active)
+                    </label>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                      หากปิดใช้งาน ขั้นตอนนี้จะถูกซ่อนจากนักเรียนปีปัจจุบัน โดยไม่กระทบข้อมูลของปีก่อนหน้า
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    id="stepIsActive"
+                    checked={stepIsActive}
+                    onChange={(e) => setStepIsActive(e.target.checked)}
+                    className="w-4 h-4 rounded text-brand-600 focus:ring-brand-500 cursor-pointer"
+                  />
+                </div>
+
                 <div className="flex gap-3 pt-2">
                   <button
                     type="button"
@@ -4864,6 +5087,82 @@ export default function AdminPage() {
                     className="flex-1 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold cursor-pointer"
                   >
                     บันทึก
+                  </button>
+                </div>
+              </form>
+            </Modal>
+
+            {/* Modal: Clone Steps */}
+            <Modal
+              isOpen={showCloneStepModal}
+              onClose={() => setShowCloneStepModal(false)}
+              title="คัดลอกขั้นตอนการส่งงานจากปีการศึกษาอื่น"
+              maxWidth="md"
+            >
+              <form onSubmit={handleCloneSteps} className="space-y-4">
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  ระบบจะคัดลอกชื่อขั้นตอน คำอธิบาย ลำดับ คะแนนเต็ม และไฟล์แบบฟอร์มเอกสารจากปีต้นทางมายังปีปลายทาง โดยท่านสามารถปรับแก้วันกำหนดส่ง (Deadline) ของปีใหม่ได้ในภายหลัง
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      จากปีการศึกษา (ต้นทาง) <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={cloneStepFromYear}
+                      onChange={(e) => setCloneStepFromYear(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none"
+                    >
+                      <option value="">-- เลือกปีต้นทาง --</option>
+                      {academicYears.map((y) => (
+                        <option key={y.id} value={y.year}>
+                          ปีการศึกษา {y.year}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      ไปยังปีการศึกษา (ปลายทาง) <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={cloneStepToYear}
+                      onChange={(e) => setCloneStepToYear(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-bold text-brand-600 dark:text-brand-400 outline-none"
+                    >
+                      <option value="">-- เลือกปีปลายทาง --</option>
+                      {academicYears.map((y) => (
+                        <option key={y.id} value={y.year}>
+                          ปีการศึกษา {y.year} {y.is_current ? "(ปัจจุบัน)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 rounded-xl">
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed block">
+                    ⚠️ ปีการศึกษาปลายทางต้องยังไม่มีขั้นตอนการส่งงาน หากมีอยู่แล้วกรุณาตรวจสอบหรือลบขั้นตอนเดิมของปีปลายทางก่อนทำการคัดลอก
+                  </span>
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCloneStepModal(false)}
+                    className="flex-1 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isCloningSteps || !cloneStepFromYear || !cloneStepToYear || cloneStepFromYear === cloneStepToYear}
+                    className="flex-1 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{isCloningSteps ? "กำลังคัดลอก..." : "ยืนยันคัดลอกขั้นตอน"}</span>
                   </button>
                 </div>
               </form>

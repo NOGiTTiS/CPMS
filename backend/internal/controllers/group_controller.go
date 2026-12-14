@@ -419,7 +419,7 @@ func (gc *GroupController) SearchAvailableStudents(c *fiber.Ctx) error {
 
 func (gc *GroupController) ListTeachers(c *fiber.Ctx) error {
 	var teachers []models.User
-	if err := gc.db.Where("role = ? AND is_active = true", models.RoleTeacher).
+	if err := gc.db.Preload("TeacherAssignments").Where("role = ? AND is_active = true", models.RoleTeacher).
 		Order("full_name ASC").
 		Find(&teachers).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "message": "Failed to fetch teachers"})
